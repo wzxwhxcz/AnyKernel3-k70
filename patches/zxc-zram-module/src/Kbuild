@@ -1,0 +1,16 @@
+# Build staging (build-zxc-module.sh) places zxc/ (upstream sources) and
+# shim/ next to this file, mirroring upstream contrib/linux-kernel.
+ccflags-y += -DZXC_STATIC_DEFINE -DZXC_DISABLE_SIMD
+ccflags-y += -DZXC_FUNCTION_SUFFIX=_default
+ccflags-y += -std=gnu11 -Wno-declaration-after-statement
+ccflags-y += -I$(src)/shim
+ccflags-y += -I$(src)/zxc/include -I$(src)/zxc/src/lib -I$(src)/zxc/src/lib/vendors
+ccflags-y += -isystem $(shell $(CC) -print-file-name=include)
+ccflags-y += -Wframe-larger-than=8192
+
+obj-m += crypto_zxc.o
+crypto_zxc-y := crypto_zxc_main.o \
+	zxc/src/lib/zxc_common.o zxc/src/lib/zxc_pivco_tables.o \
+	zxc/src/lib/zxc_dispatch.o zxc/src/lib/zxc_dict.o \
+	zxc/src/lib/zxc_compress.o zxc/src/lib/zxc_decompress.o \
+	zxc/src/lib/zxc_huffman.o

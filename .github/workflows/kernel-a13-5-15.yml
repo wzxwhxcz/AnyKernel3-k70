@@ -102,6 +102,16 @@ on:
         required: false
         type: boolean
         default: false
+      use_zxc:
+        description: "编译 ZXC zram 模块 zip (FurLC/ZRAM-Module 形态, SukiSU 刷入)"
+        required: false
+        type: boolean
+        default: false
+      use_zstd_lz4_612:
+        description: "更新 zstd/lz4 (lucker6 来源: zstd 1.5.7 from v6.15, LZ4 v1.11.1)"
+        required: false
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       kernelsu_variant:
@@ -158,6 +168,14 @@ on:
         type: string
         default: "上传全部"
       droidspaces_ntsync:
+        required: false
+        type: boolean
+        default: false
+      use_zxc:
+        required: false
+        type: boolean
+        default: false
+      use_zstd_lz4_612:
         required: false
         type: boolean
         default: false
@@ -273,6 +291,8 @@ jobs:
       droidspaces: ${{ inputs.droidspaces || 'off' }}
       droidspaces_ntsync: ${{ inputs.droidspaces_ntsync || false }}
       artifact_upload_mode: ${{ inputs.artifact_upload_mode }}
+      use_zxc: ${{ inputs.use_zxc || false }}
+      use_zstd_lz4_612: ${{ inputs.use_zstd_lz4_612 || false }}
 
   # 仅在直接触发时运行，从 main.yml 调用时跳过
   get-ksu-manager:

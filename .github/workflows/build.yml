@@ -117,6 +117,14 @@ on:
         required: false
         type: boolean
         default: false
+      use_zxc:
+        required: false
+        type: boolean
+        default: false
+      use_zstd_lz4_612:
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   build-kernel:
@@ -2021,6 +2029,22 @@ jobs:
             fi
           fi
           
+      - name: 更新 zstd/lz4 (lucker6 来源)
+        if: inputs.use_zstd_lz4_612
+        working-directory: ${{ env.KERNEL_ROOT }}/common
+        run: |
+          # 来源 lucker6/ayn-thor-gki-kernel (android13-5.15-lts/5.15.227 实机验证)
+          # 版本偏差: zstd 1.5.7 取自 linux v6.15, 比 6.12 的 1.5.6 更新; LZ4 v1.11.1
+          echo "::warning::zstd/lz4 更新: zstd 1.5.7 (from linux v6.15, 非 6.12 的 1.5.6), LZ4 v1.11.1, 来源 lucker6/ayn-thor-gki-kernel"
+          TMP=$(mktemp -d)
+          git clone --depth 1 https://github.com/lucker6/ayn-thor-gki-kernel "$TMP/src" || { echo "克隆 lucker6 失败"; exit 1; }
+          # 整体替换 lib/zstd 与 lib/lz4 (若来源仓含对应目录)
+          for d in zstd lz4; do
+            SRC=$(find "$TMP/src" -type d -path "*/lib/$d" | head -1)
+            if [ -n "$SRC" ]; then rm -rf "lib/$d"; cp -a "$SRC" "lib/$d"; echo "lib/$d 已替换 <- $SRC"; else echo "::warning::来源仓未找到 lib/$d, 跳过"; fi
+          done
+          grep -rn "ZSTD_VERSION_NUMBER\|LZ4_VERSION" lib/zstd/zstd.h lib/lz4/lz4.h 2>/dev/null | head -5 || true
+
       - name: 编译内核
         id: compile_kernel
         uses: nick-fields/retry@v4
@@ -2240,6 +2264,23 @@ jobs:
               echo "$REL" >> "$REJECTS_DIR/index.txt"
             done
           fi
+
+      - name: 编译 ZXC zram 模块并组装 SukiSU 模块 zip
+        if: inputs.use_zxc
+        run: |
+          # FurLC/ZRAM-Module 形态: zram/zram.ko + config.prop, SukiSU 刷入
+          export KDIR="$KERNEL_ROOT/common"
+          export OUT="$GITHUB_WORKSPACE/zxc-out"
+          bash "$GITHUB_WORKSPACE/patches/zxc-zram-module/build-zxc-module.sh"
+
+      - name: 上传 ZXC zram 模块 zip
+        if: inputs.use_zxc
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ env.AK3_NAME }}-zxc-zram-module
+          path: "zxc-out/zxc-zram-module.zip"
+          if-no-files-found: error
+          compression-level: 9
 
       - name: 上传 AnyKernel3 刷入包
         if: inputs.artifact_upload_mode != '上传全部'
