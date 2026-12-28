@@ -2038,11 +2038,9 @@ jobs:
           echo "::warning::zstd/lz4 更新: zstd 1.5.7 (from linux v6.15, 非 6.12 的 1.5.6), LZ4 v1.11.1, 来源 lucker6/ayn-thor-gki-kernel"
           TMP=$(mktemp -d)
           git clone --depth 1 https://github.com/lucker6/ayn-thor-gki-kernel "$TMP/src" || { echo "克隆 lucker6 失败"; exit 1; }
-          # 整体替换 lib/zstd 与 lib/lz4 (若来源仓含对应目录)
-          for d in zstd lz4; do
-            SRC=$(find "$TMP/src" -type d -path "*/lib/$d" | head -1)
-            if [ -n "$SRC" ]; then rm -rf "lib/$d"; cp -a "$SRC" "lib/$d"; echo "lib/$d 已替换 <- $SRC"; else echo "::warning::来源仓未找到 lib/$d, 跳过"; fi
-          done
+          # lucker6 是补丁+脚本形态: add_zstd.sh 拉 v6.15 zstd 1.5.7 替换, add_lz4.sh 打 LZ4 v1.11.1 backport
+          bash "$TMP/src/scripts/add_zstd.sh" "$PWD" "$TMP/src/patches/zstd"
+          bash "$TMP/src/scripts/add_lz4.sh" "$PWD" "$TMP/src/patches/lz4"
           grep -rn "ZSTD_VERSION_NUMBER\|LZ4_VERSION" lib/zstd/zstd.h lib/lz4/lz4.h 2>/dev/null | head -5 || true
 
       - name: 编译内核
