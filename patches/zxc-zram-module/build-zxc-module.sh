@@ -38,6 +38,9 @@ cp "$TMP/src/lib/"*.h "$STAGE/zxc/src/lib/"
 cp -a "$TMP/src/lib/vendors" "$STAGE/zxc/src/lib/"
 cp "$TMP/contrib/linux-kernel/zxc_deps.h" "$STAGE/zxc/src/lib/zxc_deps.h"
 cp "$TMP/contrib/linux-kernel/shim/"*.h "$STAGE/shim/"
+# Local shims win over upstream: clang's <stdatomic.h> needs libc
+# <sys/cdefs.h>, absent in kernel builds; ours maps to __atomic builtins.
+cp "$HERE/shim/"*.h "$STAGE/shim/"
 
 make -C "$KDIR" O="$KBUILD_OUTPUT" M="$HERE" ARCH=arm64 LLVM=1 modules
 test -s "$HERE/crypto_zxc.ko"
