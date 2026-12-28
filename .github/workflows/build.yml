@@ -334,6 +334,16 @@ jobs:
           echo "使用当前仓库补丁目录: $ZZH_PATCHES"
           clone_with_retry https://github.com/Numbersf/Action-Build.git Action-Build --depth=1
 
+      - name: 配置 AnyKernel3 机型校验（vermeer）
+        run: |
+          AK3_SH="$ANYKERNEL3/anykernel.sh"
+          grep -q '^do\.devicecheck=' "$AK3_SH" || { echo "::error::anykernel.sh 缺少 do.devicecheck，模板结构已变"; exit 1; }
+          sed -i 's/^do\.devicecheck=.*/do.devicecheck=1/' "$AK3_SH"
+          sed -i 's/^device\.name1=.*/device.name1=vermeer/' "$AK3_SH"
+          grep -q '^do\.devicecheck=1$' "$AK3_SH" && grep -q '^device\.name1=vermeer$' "$AK3_SH" \
+            || { echo "::error::AnyKernel3 机型校验写入失败"; exit 1; }
+          echo "✅ AnyKernel3 机型校验: do.devicecheck=1 device.name1=vermeer"
+
       - name: 初始化并同步内核源码
         working-directory: ${{ env.KERNEL_ROOT }}
         run: |
@@ -1947,6 +1957,28 @@ jobs:
             [ -f "$MODULE_LIST" ] || continue
             sed -i '/"drivers\/block\/zram\/zram\.ko",/d; /"mm\/zsmalloc\.ko",/d' "$MODULE_LIST"
           done
+
+      - name: 默认 TCP 拥塞控制 BBR
+        run: |
+          # 默认拥塞控制设为 BBR；已由网络增强启用 BBRv3 时保持 bbr3。
+          if grep -q '^CONFIG_DEFAULT_TCP_CONG="bbr3"' "$DEFCONFIG"; then
+            echo "已由网络增强启用 BBRv3，跳过"
+            exit 0
+          fi
+          for cfg in TCP_CONG_ADVANCED TCP_CONG_BBR TCP_CONG_CUBIC; do
+            if grep -q "^CONFIG_${cfg}=m" "$DEFCONFIG"; then
+              sed -i "s/^CONFIG_${cfg}=m/CONFIG_${cfg}=y/" "$DEFCONFIG"
+            elif grep -q "^# CONFIG_${cfg} is not set" "$DEFCONFIG"; then
+              sed -i "s/^# CONFIG_${cfg} is not set/CONFIG_${cfg}=y/" "$DEFCONFIG"
+            elif ! grep -q "^CONFIG_${cfg}=y" "$DEFCONFIG"; then
+              echo "CONFIG_${cfg}=y" >> "$DEFCONFIG"
+            fi
+            grep -q "^CONFIG_${cfg}=y" "$DEFCONFIG" || { echo "::error::CONFIG_${cfg} 未能开启"; exit 1; }
+          done
+          sed -i 's/^CONFIG_DEFAULT_TCP_CONG=.*/CONFIG_DEFAULT_TCP_CONG="bbr"/' "$DEFCONFIG"
+          grep -q '^CONFIG_DEFAULT_TCP_CONG="bbr"' "$DEFCONFIG" || echo 'CONFIG_DEFAULT_TCP_CONG="bbr"' >> "$DEFCONFIG"
+          grep -q '^CONFIG_DEFAULT_BBR=y' "$DEFCONFIG" || echo 'CONFIG_DEFAULT_BBR=y' >> "$DEFCONFIG"
+          echo "✅ 默认拥塞控制: BBR"
 
       - name: 配置内核名称
         working-directory: ${{ env.KERNEL_ROOT }}
