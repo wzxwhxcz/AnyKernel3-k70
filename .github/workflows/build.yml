@@ -1927,6 +1927,27 @@ jobs:
             echo "CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y" >> "$DEFCONFIG"
           fi
 
+      - name: 内置 ZRAM/ZSMALLOC
+        run: |
+          # zram 内置消除 vendor zram.ko 与新内核 KMI 匹配的不确定性；
+          # ZXC 压缩算法后端仍以模块形式挂载，不受影响。
+          for cfg in CONFIG_ZSMALLOC CONFIG_ZRAM; do
+            if grep -q "^${cfg}=m" "$DEFCONFIG"; then
+              sed -i "s/^${cfg}=m/${cfg}=y/" "$DEFCONFIG"
+            elif grep -q "^# ${cfg} is not set" "$DEFCONFIG"; then
+              sed -i "s/^# ${cfg} is not set/${cfg}=y/" "$DEFCONFIG"
+            elif ! grep -q "^${cfg}=y" "$DEFCONFIG"; then
+              echo "${cfg}=y" >> "$DEFCONFIG"
+            fi
+            grep -q "^${cfg}=y" "$DEFCONFIG" || { echo "::error::${cfg} 未能内置"; exit 1; }
+            echo "✅ ${cfg}=y"
+          done
+          # 内置后不再产出 zram.ko/zsmalloc.ko，从 GKI 模块清单移除避免构建校验失败
+          for MODULE_LIST in "$KERNEL_ROOT/common/modules.bzl" "$KERNEL_ROOT/common/bazel/modules_private.bzl"; do
+            [ -f "$MODULE_LIST" ] || continue
+            sed -i '/"drivers\/block\/zram\/zram\.ko",/d; /"mm\/zsmalloc\.ko",/d' "$MODULE_LIST"
+          done
+
       - name: 配置内核名称
         working-directory: ${{ env.KERNEL_ROOT }}
         run: |
