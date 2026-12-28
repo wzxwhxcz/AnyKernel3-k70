@@ -19,7 +19,7 @@ cp -a "$WORK/zxc-up" "$WORK/build/zxc"
 cp -a "$WORK/zxc-up/contrib/linux-kernel/shim" "$WORK/build/shim"
 cp "$WORK/zxc-up/contrib/linux-kernel/zxc_deps.h" "$WORK/build/zxc/src/lib/zxc_deps.h"
 
-make -C "$KDIR" M="$WORK/build" ARCH=arm64 LLVM=1 modules
+make -C "$KDIR" O="${KBUILD_OUTPUT:?set KBUILD_OUTPUT to configured kernel out dir}" M="$WORK/build" ARCH=arm64 LLVM=1 modules
 test -f "$WORK/build/crypto_zxc.ko"
 
 # Assemble module zip: zram/zram.ko + config.prop (FurLC/ZRAM-Module layout)

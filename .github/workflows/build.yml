@@ -2271,6 +2271,7 @@ jobs:
           # FurLC/ZRAM-Module 形态: zram/zram.ko + config.prop, SukiSU 刷入
           export KDIR="$KERNEL_ROOT/common"
           export OUT="$GITHUB_WORKSPACE/zxc-out"
+          export KBUILD_OUTPUT="$KERNEL_ROOT/out/${{ inputs.android_version }}-${{ inputs.kernel_version }}/common"
           bash "$GITHUB_WORKSPACE/patches/zxc-zram-module/build-zxc-module.sh"
 
       - name: 上传 ZXC zram 模块 zip
