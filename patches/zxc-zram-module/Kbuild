@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+ZXC_UNITS := zxc_common zxc_pivco_tables zxc_dispatch zxc_dict zxc_compress zxc_decompress zxc_huffman
+
+ccflags-y += -DZXC_STATIC_DEFINE -DZXC_DISABLE_SIMD -DZXC_FUNCTION_SUFFIX=_default
+ccflags-y += -std=gnu11 -Wno-declaration-after-statement
+ccflags-y += -I$(src)/.zxc-src/shim -I$(src)/.zxc-src/zxc/include
+ccflags-y += -I$(src)/.zxc-src/zxc/src/lib -I$(src)/.zxc-src/zxc/src/lib/vendors
+ccflags-y += -isystem $(shell $(CC) -print-file-name=include)
+ccflags-y += -Wframe-larger-than=8192
+
+obj-m += crypto_zxc.o
+crypto_zxc-y := src/crypto_zxc_main.o \
+	$(addprefix .zxc-src/zxc/src/lib/,$(addsuffix .o,$(ZXC_UNITS)))

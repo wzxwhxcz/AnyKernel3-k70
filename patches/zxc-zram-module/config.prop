@@ -1,2 +1,3 @@
+# ZRAM algorithm name and disk size in bytes.
 ZRAM_ALGO=zxc
-ZRAM_SIZE=12884901888
+ZRAM_SIZE=8589934592

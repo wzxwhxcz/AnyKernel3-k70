@@ -1,3 +1,4 @@
 #!/system/bin/sh
-ui_print "- ZXC ZRAM module: algo/size in config.prop (default zxc / 12GiB)"
-ui_print "- Reboot to apply. Verify: cat /sys/block/zram0/comp_algorithm"
+ui_print "- ZXC ZRAM algorithm module"
+ui_print "- Configure ZRAM_ALGO and ZRAM_SIZE in config.prop"
+ui_print "- Reboot to load crypto_zxc.ko and initialize zram0"

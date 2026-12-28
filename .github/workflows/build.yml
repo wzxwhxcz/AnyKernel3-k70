@@ -118,10 +118,12 @@ on:
         type: boolean
         default: false
       use_zxc:
+        description: "构建并单独上传 ZXC Magisk/KernelSU zram 模块 ZIP"
         required: false
         type: boolean
         default: false
       use_zstd_lz4_612:
+        description: "对 android13-5.15.227 应用 lucker6 的 zstd 1.5.7 / LZ4 v1.11.1 更新"
         required: false
         type: boolean
         default: false
@@ -164,6 +166,8 @@ jobs:
           echo "构建时间      : ${{ inputs.build_time }}"
           echo "SUSFS 状态    : ${{ env.ENABLE_SUSFS == 'true' }}"
           echo "ZRAM 压缩     : ${{ inputs.use_zram }}"
+          echo "ZXC 模块      : ${{ inputs.use_zxc }}"
+          echo "zstd/LZ4 更新 : ${{ inputs.use_zstd_lz4_612 }}"
           echo "BBG 补丁      : ${{ inputs.use_bbg }}"
           echo "网络增强      : ${{ inputs.use_net_enhance }}"
           echo "KPM 功能      : ${{ inputs.use_kpm && '开启' || '关闭' }}"
@@ -232,7 +236,7 @@ jobs:
       - name: 安装编译依赖
         run: |
           sudo apt-get update
-          sudo apt-get install -y ccache python3 git curl build-essential libssl-dev bison flex libelf-dev dwarves lz4
+          sudo apt-get install -y ccache python3 git curl build-essential libssl-dev bison flex libelf-dev dwarves lz4 zip
 
       - name: 配置 ccache
         run: |
@@ -1318,6 +1322,10 @@ jobs:
         if: inputs.use_zram
         working-directory: ${{ env.KERNEL_ROOT }}/common
         run: |
+          if [ "${{ inputs.use_zstd_lz4_612 }}" = "true" ]; then
+            echo "::error::use_zram 的本地 LZ4/LZ4K overlay 与 lucker6 LZ4 v1.11.1 backport 未验证兼容，不能同时启用"
+            exit 1
+          fi
           # 前置检查：所有补丁资源必须存在，避免修改到一半再失败
           # 版本补丁来源：优先仓库自带 zram/<ver>，回退 SukiSU_patch/other/zram/zram_patch/<ver>
           pick_zram_patch() {
@@ -1363,10 +1371,9 @@ jobs:
           if [ "$IS_MODERN_ZRAM" != "true" ]; then
             echo "升级 LZ4..."
             rm -f lib/lz4/lz4_compress.c lib/lz4/lz4_decompress.c lib/lz4/lz4defs.h lib/lz4/lz4hc_compress.c
-
-            cp -r $ZZH_PATCHES/zram/lz4/* ./lib/lz4/
-            cp -r $ZZH_PATCHES/zram/include/linux/* ./include/linux/
-            if ! bash $ZZH_PATCHES/zram/apply_lz4_neon.sh; then
+            cp -r "$ZZH_PATCHES/zram/lz4/"* ./lib/lz4/
+            cp -r "$ZZH_PATCHES/zram/include/linux/"* ./include/linux/
+            if ! bash "$ZZH_PATCHES/zram/apply_lz4_neon.sh"; then
               zram_step_fail "apply_lz4_neon.sh 执行失败"
             fi
 
@@ -2030,18 +2037,33 @@ jobs:
           fi
           
       - name: 更新 zstd/lz4 (lucker6 来源)
-        if: inputs.use_zstd_lz4_612
+        if: inputs.use_zstd_lz4_612 && inputs.sub_level == 'X'
         working-directory: ${{ env.KERNEL_ROOT }}/common
         run: |
-          # 来源 lucker6/ayn-thor-gki-kernel (android13-5.15-lts/5.15.227 实机验证)
+          set -euo pipefail
+          if [ "${{ inputs.android_version }}" != "android13" ] || [ "${{ inputs.kernel_version }}" != "5.15" ] || [ "$ACTUAL_SUBLEVEL" != "227" ]; then
+            echo "::error::该 backport 只对 android13-5.15.227（LTS）验证；实际为 ${{ inputs.android_version }}-${{ inputs.kernel_version }}-$ACTUAL_SUBLEVEL"
+            exit 1
+          fi
+          if [ "${{ inputs.use_zram }}" = "true" ]; then
+            echo "::error::use_zram 的本地 LZ4/LZ4K overlay 与 lucker6 LZ4 v1.11.1 backport 未验证兼容"
+            exit 1
+          fi
+          # 来源 lucker6/ayn-thor-gki-kernel main (android13-5.15-lts ACK / 5.15.227 实机验证)
           # 版本偏差: zstd 1.5.7 取自 linux v6.15, 比 6.12 的 1.5.6 更新; LZ4 v1.11.1
           echo "::warning::zstd/lz4 更新: zstd 1.5.7 (from linux v6.15, 非 6.12 的 1.5.6), LZ4 v1.11.1, 来源 lucker6/ayn-thor-gki-kernel"
-          TMP=$(mktemp -d)
-          git clone --depth 1 https://github.com/lucker6/ayn-thor-gki-kernel "$TMP/src" || { echo "克隆 lucker6 失败"; exit 1; }
-          # lucker6 是补丁+脚本形态: add_zstd.sh 拉 v6.15 zstd 1.5.7 替换, add_lz4.sh 打 LZ4 v1.11.1 backport
-          bash "$TMP/src/scripts/add_zstd.sh" "$PWD" "$TMP/src/patches/zstd"
-          bash "$TMP/src/scripts/add_lz4.sh" "$PWD" "$TMP/src/patches/lz4"
-          grep -rn "ZSTD_VERSION_NUMBER\|LZ4_VERSION" lib/zstd/zstd.h lib/lz4/lz4.h 2>/dev/null | head -5 || true
+          TMP="$(mktemp -d)"
+          trap 'rm -rf "$TMP"' EXIT
+          git -C "$TMP" init -q
+          git -C "$TMP" remote add origin https://github.com/lucker6/ayn-thor-gki-kernel.git
+          git -C "$TMP" fetch -q --depth=1 origin 0b3e0941712e5917640073cb3f72e41bf90b0894
+          git -C "$TMP" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$TMP" rev-parse HEAD)" = 0b3e0941712e5917640073cb3f72e41bf90b0894
+          bash "$TMP/scripts/add_zstd.sh" "$PWD" "$TMP/patches/zstd"
+          bash "$TMP/scripts/add_lz4.sh" "$PWD" "$TMP/patches/lz4"
+          echo "zstd 版本: $(sed -n 's/^#define ZSTD_VERSION_\(MAJOR\|MINOR\|RELEASE\) *\([0-9]*\).*/\2/p' include/linux/zstd_lib.h | paste -sd.)"
+          grep -q "config ZSTD_COMMON" lib/Kconfig && echo "ZSTD_COMMON 在位"
+          ls lib/lz4/upstream/
 
       - name: 编译内核
         id: compile_kernel
@@ -2173,6 +2195,43 @@ jobs:
           cp "$SRC_DIR/Image.lz4" ./
           gzip -n -k -f -9 ./Image > ./Image.gz
 
+      - name: 编译并打包 ZXC zram 模块
+        if: inputs.use_zxc && inputs.sub_level == 'X'
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.android_version }}" != "android13" ] || [ "${{ inputs.kernel_version }}" != "5.15" ] || [ "$ACTUAL_SUBLEVEL" != "227" ]; then
+            echo "::error::ZXC 模块只支持 android13-5.15.227"
+            exit 1
+          fi
+          # build.sh 内部用 prebuilts clang, 不进 PATH; 外部模块 make LLVM=1 须显式找
+          CLANG_BIN="$(ls -d "$KERNEL_ROOT"/prebuilts/clang/host/linux-x86/clang-*/bin 2>/dev/null | sort -V | tail -1)"
+          if [ -z "$CLANG_BIN" ] || [ ! -x "$CLANG_BIN/clang" ]; then
+            echo "::error::未找到 prebuilts clang: $KERNEL_ROOT/prebuilts/clang/host/linux-x86/"
+            ls "$KERNEL_ROOT/prebuilts/clang/host/linux-x86/" 2>/dev/null || true
+            exit 1
+          fi
+          export PATH="$CLANG_BIN:$PATH"
+          clang --version | head -1
+          KOUT="$KERNEL_ROOT/out/${{ inputs.android_version }}-${{ inputs.kernel_version }}/common"
+          if [ ! -f "$KOUT/include/config/auto.conf" ]; then
+            echo "::error::KBUILD_OUTPUT 无 auto.conf: $KOUT"
+            find "$KERNEL_ROOT/out" -maxdepth 4 -name auto.conf 2>/dev/null | head
+            exit 1
+          fi
+          OUT="$GITHUB_WORKSPACE/zxc-zram-module.zip" \
+            KDIR="$KERNEL_ROOT/common" \
+            KBUILD_OUTPUT="$KOUT" \
+            bash "$GITHUB_WORKSPACE/patches/zxc-zram-module/build-zxc-module.sh"
+
+      - name: 上传 ZXC zram 模块
+        if: inputs.use_zxc && inputs.sub_level == 'X'
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ env.AK3_NAME }}-zxc-zram-module
+          path: zxc-zram-module.zip
+          if-no-files-found: error
+          compression-level: 9
+
       - name: 创建 AnyKernel3 压缩包
         if: inputs.artifact_upload_mode == '上传全部'
         run: |
@@ -2262,24 +2321,6 @@ jobs:
               echo "$REL" >> "$REJECTS_DIR/index.txt"
             done
           fi
-
-      - name: 编译 ZXC zram 模块并组装 SukiSU 模块 zip
-        if: inputs.use_zxc
-        run: |
-          # FurLC/ZRAM-Module 形态: zram/zram.ko + config.prop, SukiSU 刷入
-          export KDIR="$KERNEL_ROOT/common"
-          export OUT="$GITHUB_WORKSPACE/zxc-out"
-          export KBUILD_OUTPUT="$KERNEL_ROOT/out/${{ inputs.android_version }}-${{ inputs.kernel_version }}/common"
-          bash "$GITHUB_WORKSPACE/patches/zxc-zram-module/build-zxc-module.sh"
-
-      - name: 上传 ZXC zram 模块 zip
-        if: inputs.use_zxc
-        uses: actions/upload-artifact@v6
-        with:
-          name: ${{ env.AK3_NAME }}-zxc-zram-module
-          path: "zxc-out/zxc-zram-module.zip"
-          if-no-files-found: error
-          compression-level: 9
 
       - name: 上传 AnyKernel3 刷入包
         if: inputs.artifact_upload_mode != '上传全部'

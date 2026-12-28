@@ -103,12 +103,17 @@ on:
         type: boolean
         default: false
       use_zxc:
-        description: "编译 ZXC zram 模块 zip (FurLC/ZRAM-Module 形态, SukiSU 刷入)"
+        description: "构建 ZXC Magisk/KernelSU zram 算法模块 zip"
         required: false
         type: boolean
         default: false
       use_zstd_lz4_612:
-        description: "更新 zstd/lz4 (lucker6 来源: zstd 1.5.7 from v6.15, LZ4 v1.11.1)"
+        description: "5.15.227 lucker6 backport (zstd 1.5.7 from v6.15, LZ4 v1.11.1)"
+        required: false
+        type: boolean
+        default: false
+      only_227:
+        description: "只编 5.15.227-lts 一个 matrix job"
         required: false
         type: boolean
         default: false
@@ -172,10 +177,12 @@ on:
         type: boolean
         default: false
       use_zxc:
+        description: "Build a separate ZXC Magisk/KernelSU module ZIP"
         required: false
         type: boolean
         default: false
       use_zstd_lz4_612:
+        description: "5.15.227 backport: zstd 1.5.7 from v6.15, LZ4 v1.11.1"
         required: false
         type: boolean
         default: false
@@ -207,7 +214,7 @@ jobs:
     name: "5.15.${{ matrix.display_sub || matrix.sub_level }}-${{ matrix.os_patch_level }}"
     needs: get-ksu-manager
     # 管理器作业被跳过（called_from_main）或失败时不阻塞构建；ksuCommit 为空时回退传入值或 main HEAD
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (!inputs.only_227 || matrix.sub_level == 'X') }}
     strategy:
       fail-fast: false
       matrix:
@@ -291,8 +298,8 @@ jobs:
       droidspaces: ${{ inputs.droidspaces || 'off' }}
       droidspaces_ntsync: ${{ inputs.droidspaces_ntsync || false }}
       artifact_upload_mode: ${{ inputs.artifact_upload_mode }}
-      use_zxc: ${{ inputs.use_zxc || false }}
-      use_zstd_lz4_612: ${{ inputs.use_zstd_lz4_612 || false }}
+      use_zxc: ${{ inputs.use_zxc }}
+      use_zstd_lz4_612: ${{ inputs.use_zstd_lz4_612 && matrix.sub_level == 'X' }}
 
   # 仅在直接触发时运行，从 main.yml 调用时跳过
   get-ksu-manager:
