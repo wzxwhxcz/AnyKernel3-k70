@@ -2204,7 +2204,7 @@ jobs:
             exit 1
           fi
           # build.sh 内部用 prebuilts clang, 不进 PATH; 外部模块 make LLVM=1 须显式找
-          CLANG_BIN="$(ls -d "$KERNEL_ROOT"/prebuilts/clang/host/linux-x86/clang-*/bin 2>/dev/null | sort -V | tail -1)"
+          CLANG_BIN="$(ls -d "$KERNEL_ROOT"/prebuilts/clang/host/linux-x86/clang-r*/bin 2>/dev/null | sort -V | tail -1)"
           if [ -z "$CLANG_BIN" ] || [ ! -x "$CLANG_BIN/clang" ]; then
             echo "::error::未找到 prebuilts clang: $KERNEL_ROOT/prebuilts/clang/host/linux-x86/"
             ls "$KERNEL_ROOT/prebuilts/clang/host/linux-x86/" 2>/dev/null || true
