@@ -1921,6 +1921,23 @@ jobs:
           CONFIG_TMPFS_POSIX_ACL=y
           EOF
 
+          # ARM64 硬件加密加速：官方 HyperOS 内核开启（对照 kernel/official-compare/），
+          # 这里显式补回并在编译后以 IKCONFIG 断言（见「验证 ARM64 硬件加密加速」步骤）。
+          if [ "${{ inputs.kernel_version }}" = "5.15" ]; then
+            for cfg in CONFIG_ARM64_CRYPTO \
+              CONFIG_CRYPTO_AES_ARM64_CE CONFIG_CRYPTO_AES_ARM64_CE_BLK \
+              CONFIG_CRYPTO_GHASH_ARM64_CE \
+              CONFIG_CRYPTO_SHA256_ARM64 CONFIG_CRYPTO_SHA512_ARM64 \
+              CONFIG_CRYPTO_SHA2_ARM64_CE CONFIG_CRYPTO_SHA512_ARM64_CE \
+              CONFIG_CRYPTO_CHACHA20_NEON CONFIG_CRYPTO_POLY1305_NEON; do
+              if grep -q "^# ${cfg} is not set$" "$DEFCONFIG"; then
+                sed -i "s/^# ${cfg} is not set$/${cfg}=y/" "$DEFCONFIG"
+              elif ! grep -q "^${cfg}=y$" "$DEFCONFIG"; then
+                echo "${cfg}=y" >> "$DEFCONFIG"
+              fi
+            done
+          fi
+
           # 6.18 的 modpost 只要带 -u（TRIM_UNUSED_KSYMS 白名单）就把所有导出符号
           # 默认记成"受保护"（KSYM_FLAG_PROTECTED 写进 __kflagstab）；内核在
           # #ifdef CONFIG_MODULE_SIG 下拒绝未签名模块引用这些符号，返回 -EACCES。
@@ -2388,6 +2405,30 @@ jobs:
           cp "$SRC_DIR/Image" ./
           cp "$SRC_DIR/Image.lz4" ./
           gzip -n -k -f -9 ./Image > ./Image.gz
+
+      - name: 验证 ARM64 硬件加密加速（IKCONFIG）
+        if: ${{ inputs.kernel_version == '5.15' }}
+        run: |
+          set -euo pipefail
+          bash "$KERNEL_ROOT/common/scripts/extract-ikconfig" bootimgs/Image > /tmp/ikconfig-arm64-crypto.txt
+          missing=""
+          for cfg in CONFIG_ARM64_CRYPTO \
+            CONFIG_CRYPTO_AES_ARM64_CE CONFIG_CRYPTO_AES_ARM64_CE_BLK \
+            CONFIG_CRYPTO_GHASH_ARM64_CE \
+            CONFIG_CRYPTO_SHA256_ARM64 CONFIG_CRYPTO_SHA512_ARM64 \
+            CONFIG_CRYPTO_SHA2_ARM64_CE CONFIG_CRYPTO_SHA512_ARM64_CE \
+            CONFIG_CRYPTO_CHACHA20_NEON CONFIG_CRYPTO_POLY1305_NEON \
+            CONFIG_CRYPTO_ARCH_HAVE_LIB_CHACHA CONFIG_CRYPTO_ARCH_HAVE_LIB_POLY1305 \
+            CONFIG_CRYPTO_LIB_CHACHA CONFIG_CRYPTO_LIB_CHACHA20POLY1305 \
+            CONFIG_CRYPTO_LIB_CURVE25519 CONFIG_CRYPTO_LIB_CURVE25519_GENERIC \
+            CONFIG_CRYPTO_LIB_POLY1305; do
+            grep -qx "${cfg}=y" /tmp/ikconfig-arm64-crypto.txt || missing="$missing $cfg"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::IKCONFIG 未包含 ARM64 硬件加密加速:$missing"
+            exit 1
+          fi
+          echo "ARM64 硬件加密加速 IKCONFIG 校验通过: $(grep -c '^CONFIG_' /tmp/ikconfig-arm64-crypto.txt) 项"
 
       - name: 编译并打包 ZXC zram 模块
         if: inputs.use_zxc && inputs.sub_level == 'X'

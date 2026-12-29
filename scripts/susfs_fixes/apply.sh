@@ -732,6 +732,38 @@ for f in security/selinux/hooks.c security/selinux/selinuxfs.c; do
   fi
 done
 
+# ==================== KernelSU #4128：status 文件 open 顺序断言 ====================
+# 50_add 主补丁（SUSFS 侧，CONFIG_KSU_SUSFS=y 时的实际 selinuxfs 钩子）自带
+# KernelSU #4128 的修正：先调 selinux_kernel_status_page()（原 open 的加锁/
+# 初始化），再覆盖 filp->private_data 为 fake_status。上游若回退此顺序，真实
+# 状态页会覆盖 fake_status，隐藏会静默失效——这里直接失败。
+SELINUXFS_C="$KERNEL_ROOT/common/security/selinux/selinuxfs.c"
+if [ -f "$SELINUXFS_C" ] && grep -q 'ksu_selinux_hide_running' "$SELINUXFS_C"; then
+  python3 - "$SELINUXFS_C" <<'PYEOF'
+import sys
+
+s = open(sys.argv[1], encoding="utf-8", errors="surrogateescape").read()
+start = s.find("static int sel_open_handle_status(")
+if start < 0:
+    sys.exit("::error::selinuxfs.c 缺少 sel_open_handle_status")
+end = s.find("\n}", start)
+fn = s[start:end]
+need = [
+    "selinux_kernel_status_page",
+    "READ_ONCE(fake_status)",
+    "WRITE_ONCE(filp->private_data, fake_status)",
+]
+missing = [n for n in need if n not in fn]
+if missing:
+    sys.exit("::error::selinuxfs.c sel_open_handle_status 缺少 #4128 修正片段: " + ", ".join(missing))
+pos = [fn.find(n) for n in need]
+stock = fn.find("filp->private_data = status;")
+if not (pos[0] < pos[1] < pos[2] < stock):
+    sys.exit("::error::selinuxfs.c sel_open_handle_status 顺序异常（#4128：须先取原页加锁，再覆盖 fake_status，最后才是 stock 赋值）")
+print("selinuxfs.c #4128 状态文件 open 顺序校验通过")
+PYEOF
+fi
+
 # ==================== FinaSU 新 selinux_hide 模型适配 ====================
 # 自 FinaSU v0.1.0-preview1 起，kernel/feature/selinux_hide.c 换成了 tiann 新形态：
 #   移除 fake_state；统一用 backup_sepolicy + security_context_to_sid_with_policy(..., &orig_sid_p, &orig_rc_p)（8 参）；
