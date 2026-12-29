@@ -1941,7 +1941,7 @@ jobs:
               CRYPTO_GHASH_ARM64_CE CRYPTO_SHA256_ARM64 CRYPTO_SHA512_ARM64 \
               CRYPTO_SHA2_ARM64_CE CRYPTO_SHA512_ARM64_CE \
               CRYPTO_CHACHA20_NEON CRYPTO_POLY1305_NEON; do
-              grep -q "^config ${cfg}$" common/arch/arm64/crypto/Kconfig \
+              grep -qE "^(menu)?config ${cfg}$" common/arch/arm64/crypto/Kconfig \
                 || { echo "::error::arch/arm64/crypto/Kconfig 缺少 ${cfg}，无法开启 ARM64 加密加速"; exit 1; }
             done
           fi
