@@ -133,7 +133,8 @@ jobs:
     name: "${{ inputs.kernel_version }}.${{ inputs.display_sub || inputs.sub_level }}-${{ inputs.android_version }}-${{ inputs.os_patch_level }}-${{ inputs.ksu_variant }}"
     runs-on: ubuntu-24.04
     # repo sync 重试（3 x 20 分钟）+ 完整构建需要 60 分钟以上的余量
-    timeout-minutes: 90
+    # Full LTO 构建需要更多时间（参考同机型 5.15 Full LTO 约 35-60 分钟）
+    timeout-minutes: 150
 
     env:
       ENABLE_SUSFS: ${{ (inputs.enable_susfs && inputs.ksu_mode != '禁用KSU' && 'true') || 'false' }}
@@ -253,6 +254,19 @@ jobs:
           key: ${{ inputs.android_version }}-${{ inputs.kernel_version }}-${{ inputs.sub_level }}-ccache-${{ github.sha }}
           restore-keys: |
             ${{ inputs.android_version }}-${{ inputs.kernel_version }}-${{ inputs.sub_level }}-ccache-
+
+      # Full LTO 链接峰值内存超过 runner 16G，补 16G swap 防 OOM
+      - name: 配置 Full LTO Swap
+        if: inputs.kernel_version == '5.15'
+        run: |
+          sudo swapoff -a || true
+          sudo rm -f /swapfile
+          sudo fallocate -l 16G /swapfile || sudo dd if=/dev/zero of=/swapfile bs=1M count=16384 status=none
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+          swapon --show
+          free -h
 
       # 仅 6.1+ 走 bazel 构建，持久化 --disk_cache 目录以加速后续构建
       - name: 恢复 bazel 磁盘缓存
@@ -1730,6 +1744,7 @@ jobs:
           grep -q '^CONFIG_IP_SET=y$' "$DEFCONFIG" || net_fail "IPSet 配置写入校验失败"
           grep -q '^CONFIG_IP_SET_MAX=65534$' "$DEFCONFIG" || net_fail "IPSet 集合数上限配置写入校验失败"
           grep -q '^CONFIG_NET_SCH_FQ=y$' "$DEFCONFIG" || net_fail "FQ qdisc 配置写入校验失败"
+          grep -q '^CONFIG_NET_SCH_CAKE=y$' "$DEFCONFIG" || net_fail "CAKE qdisc 配置写入校验失败"
           grep -q '^CONFIG_CIFS=y$' "$DEFCONFIG" || net_fail "CIFS 配置写入校验失败"
           if [ -n "$BBR3_PATCH" ]; then
             grep -q '^CONFIG_DEFAULT_TCP_CONG="bbr3"$' "$DEFCONFIG" || net_fail "BBRv3 默认拥塞控制配置写入校验失败"
@@ -1958,6 +1973,27 @@ jobs:
             sed -i '/"drivers\/block\/zram\/zram\.ko",/d; /"mm\/zsmalloc\.ko",/d' "$MODULE_LIST"
           done
 
+      - name: 启用 MGLRU/PSI
+        if: inputs.kernel_version == '5.15'
+        run: |
+          set -euo pipefail
+          # 5.15 已编入 MGLRU 但默认关闭；LRU_GEN_ENABLED=y 让开机即用，PSI 保持开启
+          for cfg in LRU_GEN LRU_GEN_ENABLED PSI; do
+            if grep -q "^CONFIG_${cfg}=m" "$DEFCONFIG"; then
+              sed -i "s/^CONFIG_${cfg}=m/CONFIG_${cfg}=y/" "$DEFCONFIG"
+            elif grep -q "^# CONFIG_${cfg} is not set" "$DEFCONFIG"; then
+              sed -i "s/^# CONFIG_${cfg} is not set/CONFIG_${cfg}=y/" "$DEFCONFIG"
+            elif ! grep -q "^CONFIG_${cfg}=y" "$DEFCONFIG"; then
+              echo "CONFIG_${cfg}=y" >> "$DEFCONFIG"
+            fi
+            grep -q "^CONFIG_${cfg}=y" "$DEFCONFIG" || { echo "::error::CONFIG_${cfg} 未能开启"; exit 1; }
+          done
+          if grep -q '^CONFIG_PSI_DEFAULT_DISABLED=y' "$DEFCONFIG"; then
+            sed -i 's/^CONFIG_PSI_DEFAULT_DISABLED=y/# CONFIG_PSI_DEFAULT_DISABLED is not set/' "$DEFCONFIG"
+          fi
+          grep -q '^# CONFIG_PSI_DEFAULT_DISABLED is not set' "$DEFCONFIG" || echo '# CONFIG_PSI_DEFAULT_DISABLED is not set' >> "$DEFCONFIG"
+          echo "✅ MGLRU 默认启用（CONFIG_LRU_GEN_ENABLED=y），PSI 开启"
+
       - name: 默认 TCP 拥塞控制 BBR
         run: |
           # 默认拥塞控制设为 BBR；已由网络增强启用 BBRv3 时保持 bbr3。
@@ -2123,8 +2159,8 @@ jobs:
         uses: nick-fields/retry@v4
         with:
           shell: bash
-          timeout_minutes: 30
-          max_attempts: 3
+          timeout_minutes: 90
+          max_attempts: 2
           retry_on: timeout
           command: |
             LOG_DIR="$GITHUB_WORKSPACE/build-logs"
@@ -2158,7 +2194,9 @@ jobs:
               fi
 
               if [ -f "build/build.sh" ]; then
-                LTO=thin BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh CC="/usr/bin/ccache clang" || exit 1
+                LTO_MODE="thin"
+                if [ "${{ inputs.kernel_version }}" = "5.15" ]; then LTO_MODE="full"; fi
+                LTO="$LTO_MODE" BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh CC="/usr/bin/ccache clang" || exit 1
                 strings "out/${{ inputs.android_version }}-${{ inputs.kernel_version }}/dist/Image" | grep 'Linux version'
               else
                 # 提取 gki_defconfig 修改到 fragment，避免 bazel trim 检查失败
