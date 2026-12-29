@@ -31,7 +31,7 @@ ZRAM_IDLE_AGE=1800
 ZRAM_MIN_GAP=1800
 ZRAM_MIN_USED_MB=128
 ZRAM_CPU_IDLE_PCT=80
-ZRAM_LITTLE_MASK=7
+ZRAM_LITTLE_MASK=0x7
 ZRAM_TICK=60
 ZRAM_TICK_IDLE_SAMPLE=2
 ZRAM_STALL=900
@@ -114,7 +114,6 @@ do_recompress() {
 }
 
 worker_loop() {
-	echo $$ > "$STATE/worker.pid"
 	while :; do
 		date +%s > "$STATE/heartbeat"
 		# ROM may reset zram after boot; keep the secondary algorithm in place.

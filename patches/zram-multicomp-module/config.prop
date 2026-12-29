@@ -9,9 +9,9 @@ ZRAM_MIN_GAP=1800
 ZRAM_MIN_USED_MB=128
 # Require at least this CPU idle percentage over the sample window.
 ZRAM_CPU_IDLE_PCT=80
-# CPU affinity mask (hex) for the recompress pass. SM8550 little cores (A510)
+# CPU affinity mask for the recompress pass. SM8550 little cores (A510)
 # are cpu0-2 => 0x7. Kept off the mid/prime clusters so foreground never contends.
-ZRAM_LITTLE_MASK=7
+ZRAM_LITTLE_MASK=0x7
 # Condition check interval (s) and /proc/stat sample window (s).
 ZRAM_TICK=60
 ZRAM_TICK_IDLE_SAMPLE=2
