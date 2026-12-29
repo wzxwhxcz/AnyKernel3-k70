@@ -1542,6 +1542,9 @@ jobs:
               grep '^CONFIG_ZRAM_BACKEND_' "$ZZH_PATCHES/config/zram.config" >> "$CONFIG_FILE"
             elif grep -q "CONFIG_ZSMALLOC=y" "$CONFIG_FILE"; then
               grep -v '^CONFIG_ZRAM_BACKEND_' "$ZZH_PATCHES/config/zram.config" >> "$CONFIG_FILE"
+              # lz4kd.patch 会把 zram choice 默认改为 LZ4KD；这里显式钉住，
+              # 若补丁被静默跳过，此行成为 Kconfig 未知符号让构建失败（防 S7 式静默）
+              echo "CONFIG_ZRAM_DEF_COMP_LZ4KD=y" >> "$CONFIG_FILE"
             fi
           fi
 
