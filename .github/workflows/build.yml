@@ -1389,7 +1389,7 @@ jobs:
           grep -q 'config ZRAM_MULTI_COMP' drivers/block/zram/Kconfig || { echo "::error::ZRAM_MULTI_COMP 未进入 Kconfig"; exit 1; }
           grep -q 'config ZRAM_TRACK_ENTRY_ACTIME' drivers/block/zram/Kconfig || { echo "::error::ZRAM_TRACK_ENTRY_ACTIME 未进入 Kconfig"; exit 1; }
           grep -q 'zram_recompress_pointless' drivers/block/zram/zram_drv.c || { echo "::error::重压缩空转修复缺失"; exit 1; }
-          grep -q 'CONFIG_CRYPTO_LZ4KD' crypto/Kconfig || { echo "::error::LZ4KD bridge 缺失"; exit 1; }
+          grep -q '^config CRYPTO_LZ4KD$' crypto/Kconfig || { echo "::error::LZ4KD bridge 缺失"; exit 1; }
 
       - name: 配置 ZRAM LZ4 补丁栈
         if: inputs.use_zram
