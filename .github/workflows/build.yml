@@ -1627,6 +1627,17 @@ jobs:
           grep -q 'trace_android_vh_do_async_mmap_readahead' mm/bg_readahead_tune.c || { echo "::error::iorap2 抑制补丁缺失"; exit 1; }
           grep -q '^CONFIG_BG_READAHEAD_SUPPRESS=y$' "$DEFCONFIG" || echo "CONFIG_BG_READAHEAD_SUPPRESS=y" >> "$DEFCONFIG"
 
+      - name: 应用 F2FS ATGC 两小修（上游 296b8cb34e65 + 21327a042dd9）
+        if: inputs.kernel_version == '5.15' && inputs.sub_level == 'X'
+        working-directory: ${{ env.KERNEL_ROOT }}/common
+        run: |
+          set -euo pipefail
+          P="$GITHUB_WORKSPACE/patches/f2fs"
+          git apply --check "$P/0001-f2fs-urgent-gc-defrag-atgc-fixes.patch"
+          git apply "$P/0001-f2fs-urgent-gc-defrag-atgc-fixes.patch"
+          grep -q 'case GC_URGENT_LOW:' fs/f2fs/gc.c || { echo "::error::F2FS ATGC 紧急GC 修复缺失"; exit 1; }
+          grep -q 'FI_OPU_WRITE))' fs/f2fs/segment.c || { echo "::error::F2FS 碎片整理修复缺失"; exit 1; }
+
       - name: 添加 BBG 基带保护补丁
         if: inputs.use_bbg
         working-directory: ${{ env.KERNEL_ROOT }}
@@ -1795,10 +1806,20 @@ jobs:
             set_config CONFIG_DEFAULT_TCP_CONG '"bbr"'
           fi
 
-          # 流量整形 Qdisc + 连接标记 + TTL/HopLimit + WireGuard
+          # 流量整形 Qdisc + 连接标记 + TTL/HopLimit
+          # （2026-12-29 用户拍板：WireGuard 摘掉，net enhance 不再带入；IPSet/FQ/CIFS 现状不动）
           for cfg in NET_SCH_FQ NET_SCH_FQ_CODEL NET_SCH_CAKE NET_ACT_CONNMARK \
-            IP_NF_TARGET_TTL IP6_NF_TARGET_HL IP6_NF_MATCH_HL WIREGUARD; do
+            IP_NF_TARGET_TTL IP6_NF_TARGET_HL IP6_NF_MATCH_HL; do
             set_config "CONFIG_$cfg" y
+          done
+          # 显式置 n（写 "# CONFIG_WIREGUARD is not set"，覆盖 gki_defconfig 的 =m 默认）
+          sed -i '/^CONFIG_WIREGUARD=/d; /^# CONFIG_WIREGUARD is not set$/d' "$DEFCONFIG"
+          echo "# CONFIG_WIREGUARD is not set" >> "$DEFCONFIG"
+          grep -q '^# CONFIG_WIREGUARD is not set$' "$DEFCONFIG" || { echo "::error::WireGuard 关闭写入失败"; exit 1; }
+          # WIREGUARD=n 后不再产出 wireguard.ko，GKI 模块清单需删除对应条目（dist 校验）
+          for MODULE_LIST in modules.bzl bazel/modules_private.bzl; do
+            [ -f "$MODULE_LIST" ] || continue
+            sed -i '/"net\/wireguard\/wireguard\.ko",/d' "$MODULE_LIST"
           done
 
           # CIFS 网络文件系统（NETFS_SUPPORT 为隐藏符号，由 Kconfig 按需选中）
