@@ -1,5 +1,9 @@
 # iorap2 background readahead suppression (5.15.227)
 
+`mm/bg_readahead_tune.c` needs `<linux/pagemap.h>` for `struct
+readahead_control` (its full definition + ->ra lives there in 5.15, not in
+mm/internal.h).
+
 `0001-mm-bg-readahead-suppress-batch50.patch` — port of Xiaomi iorap2.ko's
 constant suppression half ("mi_lb_*", the part that needs no user-/dev/iorap
 contract), validated on vermeer 5.15 by Sailboat Batch 50

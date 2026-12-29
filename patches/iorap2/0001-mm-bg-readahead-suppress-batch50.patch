@@ -29,10 +29,10 @@ index a91fd8a..abf32b1 100644
 +obj-$(CONFIG_BG_READAHEAD_SUPPRESS) += bg_readahead_tune.o
 diff --git a/mm/bg_readahead_tune.c b/mm/bg_readahead_tune.c
 new file mode 100644
-index 0000000..ccf500e
+index 0000000..558474a
 --- /dev/null
 +++ b/mm/bg_readahead_tune.c
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,155 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * bg_readahead_tune: shrink background-app readahead on Android.
@@ -61,6 +61,9 @@ index 0000000..ccf500e
 +#include <linux/moduleparam.h>
 +#include <linux/sched/rt.h>
 +#include <trace/hooks/mm.h>
++/* struct readahead_control and its ->ra, needed to
++ * reach ractl->ra->ra_pages in the ra_tuning_max_page handler. */
++#include <linux/pagemap.h>
 +
 +static bool bg_ra_suppress = true;
 +module_param_named(suppress, bg_ra_suppress, bool, 0644);
