@@ -112,6 +112,16 @@ on:
         required: false
         type: boolean
         default: false
+      use_multicomp:
+        description: "5.15.227 zram multi-compression (LZ4KD primary + zstd secondary + background recompression; needs use_zram=true, exclusive with use_zstd_lz4_612)"
+        required: false
+        type: boolean
+        default: false
+      use_iorap2:
+        description: "5.15.227 iorap2 background readahead suppression (Sailboat Batch 50)"
+        required: false
+        type: boolean
+        default: false
       only_227:
         description: "只编 5.15.227-lts 一个 matrix job"
         required: false
@@ -186,6 +196,16 @@ on:
         required: false
         type: boolean
         default: false
+      use_multicomp:
+        description: "5.15.227 zram multi-compression (LZ4KD primary + zstd secondary + background recompression; needs use_zram=true, exclusive with use_zstd_lz4_612)"
+        required: false
+        type: boolean
+        default: false
+      use_iorap2:
+        description: "5.15.227 iorap2 background readahead suppression (Sailboat Batch 50)"
+        required: false
+        type: boolean
+        default: false
       called_from_main:
         description: "是否从 main.yml 调用（内部使用）"
         required: false
@@ -249,6 +269,8 @@ jobs:
       artifact_upload_mode: ${{ inputs.artifact_upload_mode }}
       use_zxc: ${{ inputs.use_zxc }}
       use_zstd_lz4_612: ${{ inputs.use_zstd_lz4_612 && matrix.sub_level == 'X' }}
+      use_multicomp: ${{ inputs.use_multicomp && matrix.sub_level == 'X' }}
+      use_iorap2: ${{ inputs.use_iorap2 && matrix.sub_level == 'X' }}
 
   # 仅在直接触发时运行，从 main.yml 调用时跳过
   get-ksu-manager:

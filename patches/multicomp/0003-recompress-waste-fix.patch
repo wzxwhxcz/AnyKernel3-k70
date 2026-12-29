@@ -1,0 +1,56 @@
+diff --git a/drivers/block/zram/zram_drv.c b/drivers/block/zram/zram_drv.c
+index ff2acbe..6787d76 100644
+--- a/drivers/block/zram/zram_drv.c
++++ b/drivers/block/zram/zram_drv.c
+@@ -1734,6 +1734,14 @@ static int zram_recompress(struct zram *zram, u32 index, struct page *page,
+ 	zram_set_handle(zram, index, handle_new);
+ 	zram_set_obj_size(zram, index, comp_len_new);
+ 	zram_set_priority(zram, index, prio);
++#ifdef CONFIG_ZRAM_TRACK_ENTRY_ACTIME
++	/*
++	 * zram_free_page() zeroed the access time; refresh it, otherwise
++	 * mark_idle() sees this entry as infinitely old and hands it to
++	 * every following recompression pass again.
++	 */
++	zram->table[index].ac_time = ktime_get_boottime();
++#endif
+ 
+ 	atomic64_add(comp_len_new, &zram->stats.compr_data_size);
+ 	atomic64_inc(&zram->stats.pages_stored);
+@@ -1741,6 +1749,26 @@ static int zram_recompress(struct zram *zram, u32 index, struct page *page,
+ 	return 0;
+ }
+ 
++/*
++ * Would a recompression pass gain anything on this slot? True when no
++ * compressor above the slot's current priority can take it.
++ * zram_recompress() only rejects such slots after paying for a decompress
++ * (zram_read_from_zspool()), so without this pre-check a page already at
++ * the top priority is eligible on every mark_idle() pass forever, and each
++ * sweep burns a slot lock plus a decompress per stale entry before
++ * reaching new cold pages (Sailboat batch47 recomp-skip).
++ */
++static bool zram_recompress_pointless(struct zram *zram, u32 index,
++				      u32 prio, u32 prio_max)
++{
++	u32 cur = zram_get_priority(zram, index);
++
++	for (; prio < prio_max; prio++)
++		if (prio > cur && zram->comps[prio])
++			return false;
++	return true;
++}
++
+ #define RECOMPRESS_IDLE		(1 << 0)
+ #define RECOMPRESS_HUGE		(1 << 1)
+ 
+@@ -1849,6 +1877,9 @@ static ssize_t recompress_store(struct device *dev,
+ 		    zram_test_flag(zram, index, ZRAM_INCOMPRESSIBLE))
+ 			goto next;
+ 
++		if (zram_recompress_pointless(zram, index, prio, prio_max))
++			goto next;
++
+ 		err = zram_recompress(zram, index, page, threshold,
+ 				      prio, prio_max);
+ next:

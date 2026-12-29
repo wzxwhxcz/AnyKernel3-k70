@@ -127,6 +127,16 @@ on:
         required: false
         type: boolean
         default: false
+      use_multicomp:
+        description: "android13-5.15.227: zram 多级压缩（LZ4KD 一级 + zstd 二级 + 后台重压缩）；需 use_zram=true，与 use_zstd_lz4_612 互斥"
+        required: false
+        type: boolean
+        default: false
+      use_iorap2:
+        description: "android13-5.15.227: iorap2 后台预读抑制（Sailboat Batch 50，4 个现有 vendor hook）"
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   build-kernel:
@@ -1342,6 +1352,45 @@ jobs:
             rm -f fs/unicode/*.rej
           fi
 
+      - name: 应用 zram 多级压缩补丁栈
+        if: inputs.use_multicomp
+        working-directory: ${{ env.KERNEL_ROOT }}/common
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.android_version }}" != "android13" ] || [ "${{ inputs.kernel_version }}" != "5.15" ] || [ "$ACTUAL_SUBLEVEL" != "227" ]; then
+            echo "::error::zram 多级压缩只对 android13-5.15.227 验证；实际为 ${{ inputs.android_version }}-${{ inputs.kernel_version }}-$ACTUAL_SUBLEVEL"
+            exit 1
+          fi
+          if [ "${{ inputs.use_zram }}" != "true" ]; then
+            echo "::error::多级压缩第一级是内置 LZ4KD，必须同时 use_zram=true"
+            exit 1
+          fi
+          if [ "${{ inputs.use_zstd_lz4_612 }}" = "true" ]; then
+            echo "::error::use_zstd_lz4_612 会替换 lib/lz4（LZ4 1.11.1），与 SukiSU LZ4K/LZ4KD overlay 冲突；多级压缩自带 zstd-only 1.5.7 backport，不能同时启用 612"
+            exit 1
+          fi
+          P="$GITHUB_WORKSPACE/patches/multicomp"
+          echo "==> [1/4] 6.6 multi-compression + recompression backport（lucker6, 6.3+ 系列）"
+          git apply --check "$P/0001-zram-multicomp-backport-6.6.patch"
+          git apply "$P/0001-zram-multicomp-backport-6.6.patch"
+          echo "==> [2/4] zstd 1.5.7 backport（zstd-only，不动 lib/lz4）"
+          ok=0
+          for i in 1 2 3; do
+            if bash "$P/add_zstd.sh" "$PWD" "$P/zstd"; then ok=1; break; fi
+            echo "add_zstd: 第 $i 次失败，重试"
+          done
+          [ "$ok" = "1" ] || { echo "::error::zstd 1.5.7 backport 失败"; exit 1; }
+          echo "==> [3/4] LZ4K/LZ4KD/LZ4K_oplus bridge（适配 multi-comp 的 Kconfig/zcomp）"
+          git apply --check "$P/0002-lz4k-oplus-on-multicomp-5.15.patch"
+          git apply "$P/0002-lz4k-oplus-on-multicomp-5.15.patch"
+          echo "==> [4/4] 重压缩空转/时间戳修复（Sailboat batch47 形状）"
+          git apply --check "$P/0003-recompress-waste-fix.patch"
+          git apply "$P/0003-recompress-waste-fix.patch"
+          grep -q 'config ZRAM_MULTI_COMP' drivers/block/zram/Kconfig || { echo "::error::ZRAM_MULTI_COMP 未进入 Kconfig"; exit 1; }
+          grep -q 'config ZRAM_TRACK_ENTRY_ACTIME' drivers/block/zram/Kconfig || { echo "::error::ZRAM_TRACK_ENTRY_ACTIME 未进入 Kconfig"; exit 1; }
+          grep -q 'zram_recompress_pointless' drivers/block/zram/zram_drv.c || { echo "::error::重压缩空转修复缺失"; exit 1; }
+          grep -q 'CONFIG_CRYPTO_LZ4KD' crypto/Kconfig || { echo "::error::LZ4KD bridge 缺失"; exit 1; }
+
       - name: 配置 ZRAM LZ4 补丁栈
         if: inputs.use_zram
         working-directory: ${{ env.KERNEL_ROOT }}/common
@@ -1430,14 +1479,18 @@ jobs:
           EOF
           fi
 
-          cp "$LZ4KD_PATCH" ./lz4kd.patch
-          if ! patch -p1 -F 3 < lz4kd.patch; then
-            echo "::warning::lz4kd.patch 应用失败，可能已应用或上下文不匹配"
-          fi
+          if [ "${{ inputs.use_multicomp }}" = "true" ]; then
+            echo "use_multicomp=true：lz4kd/lz4k_oplus 已由多级压缩桥接补丁（适配 multi-comp 的 Kconfig/zcomp）应用，跳过原版补丁"
+          else
+            cp "$LZ4KD_PATCH" ./lz4kd.patch
+            if ! patch -p1 -F 3 < lz4kd.patch; then
+              echo "::warning::lz4kd.patch 应用失败，可能已应用或上下文不匹配"
+            fi
 
-          cp "$LZ4K_OPLUS_PATCH" ./lz4k_oplus.patch
-          if ! patch -p1 -F 3 < lz4k_oplus.patch; then
-            echo "::warning::lz4k_oplus.patch 应用失败，可能已应用或上下文不匹配"
+            cp "$LZ4K_OPLUS_PATCH" ./lz4k_oplus.patch
+            if ! patch -p1 -F 3 < lz4k_oplus.patch; then
+              echo "::warning::lz4k_oplus.patch 应用失败，可能已应用或上下文不匹配"
+            fi
           fi
 
           # 6.18（2026-12 / LTS 起）将 zcomp_ops 的 create_ctx/destroy_ctx 拆分为
@@ -1547,6 +1600,32 @@ jobs:
               echo "CONFIG_ZRAM_DEF_COMP_LZ4KD=y" >> "$CONFIG_FILE"
             fi
           fi
+
+          if [ "${{ inputs.use_multicomp }}" = "true" ]; then
+            for cfg in CONFIG_ZRAM_MULTI_COMP CONFIG_ZRAM_TRACK_ENTRY_ACTIME CONFIG_CRYPTO_ZSTD; do
+              if grep -q "^${cfg}=" "$CONFIG_FILE"; then
+                sed -i "s/^${cfg}=.*/${cfg}=y/" "$CONFIG_FILE"
+              else
+                echo "${cfg}=y" >> "$CONFIG_FILE"
+              fi
+              grep -q "^${cfg}=y$" "$CONFIG_FILE" || { echo "::error::${cfg} 写入失败"; exit 1; }
+            done
+          fi
+
+      - name: 应用 iorap2 后台预读抑制补丁
+        if: inputs.use_iorap2
+        working-directory: ${{ env.KERNEL_ROOT }}/common
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.kernel_version }}" != "5.15" ] || [ "$ACTUAL_SUBLEVEL" != "227" ]; then
+            echo "::error::iorap2 预读抑制补丁只对 5.15.227 验证"
+            exit 1
+          fi
+          P="$GITHUB_WORKSPACE/patches/iorap2"
+          git apply --check "$P/0001-mm-bg-readahead-suppress-batch50.patch"
+          git apply "$P/0001-mm-bg-readahead-suppress-batch50.patch"
+          grep -q 'trace_android_vh_do_async_mmap_readahead' mm/bg_readahead_tune.c || { echo "::error::iorap2 抑制补丁缺失"; exit 1; }
+          grep -q '^CONFIG_BG_READAHEAD_SUPPRESS=y$' "$DEFCONFIG" || echo "CONFIG_BG_READAHEAD_SUPPRESS=y" >> "$DEFCONFIG"
 
       - name: 添加 BBG 基带保护补丁
         if: inputs.use_bbg
@@ -2323,6 +2402,25 @@ jobs:
         with:
           name: ${{ env.AK3_NAME }}-zxc-zram-module
           path: zxc-zram-module.zip
+          if-no-files-found: error
+          compression-level: 9
+
+      - name: 打包 zram 多级压缩伴随模块
+        if: inputs.use_multicomp && inputs.sub_level == 'X'
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/patches/zram-multicomp-module"
+          chmod 0755 service.sh action.sh customize.sh uninstall.sh
+          rm -f "$GITHUB_WORKSPACE/zram-multicomp-module.zip"
+          zip -r "$GITHUB_WORKSPACE/zram-multicomp-module.zip" \
+            module.prop config.prop service.sh action.sh customize.sh uninstall.sh
+
+      - name: 上传 zram 多级压缩伴随模块
+        if: inputs.use_multicomp && inputs.sub_level == 'X'
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ env.AK3_NAME }}-zram-multicomp-module
+          path: zram-multicomp-module.zip
           if-no-files-found: error
           compression-level: 9
 

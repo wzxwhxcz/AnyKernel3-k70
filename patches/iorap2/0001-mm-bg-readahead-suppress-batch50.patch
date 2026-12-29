@@ -1,0 +1,187 @@
+diff --git a/mm/Kconfig b/mm/Kconfig
+index fb3cfd1..339ad02 100644
+--- a/mm/Kconfig
++++ b/mm/Kconfig
+@@ -970,4 +970,15 @@ config SPECULATIVE_PAGE_FAULT
+ 	  an unsupported case, the fault handler falls back to classical
+ 	  processing using the mmap read lock.
+ 
++config BG_READAHEAD_SUPPRESS
++	bool "Suppress readahead for background cgroup tasks"
++	default y
++	depends on ANDROID_VENDOR_HOOKS && TRACEPOINTS && CPUSETS
++	help
++	  Shrinks readahead/fault-around for tasks running in a cpuset
++	  group named "background" that are older than a small voluntary
++	  context switch count, ported from the Xiaomi iorap2.ko constant
++	  half (Sailboat Batch 50). Four existing vendor hooks are used;
++	  no KMI impact. The iorap2 collect/preread half is not included.
++
+ endmenu
+diff --git a/mm/Makefile b/mm/Makefile
+index a91fd8a..abf32b1 100644
+--- a/mm/Makefile
++++ b/mm/Makefile
+@@ -131,3 +131,4 @@ obj-$(CONFIG_PAGE_REPORTING) += page_reporting.o
+ obj-$(CONFIG_IO_MAPPING) += io-mapping.o
+ obj-$(CONFIG_HAVE_BOOTMEM_INFO_NODE) += bootmem_info.o
+ obj-$(CONFIG_GENERIC_IOREMAP) += ioremap.o
++obj-$(CONFIG_BG_READAHEAD_SUPPRESS) += bg_readahead_tune.o
+diff --git a/mm/bg_readahead_tune.c b/mm/bg_readahead_tune.c
+new file mode 100644
+index 0000000..ccf500e
+--- /dev/null
++++ b/mm/bg_readahead_tune.c
+@@ -0,0 +1,152 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * bg_readahead_tune: shrink background-app readahead on Android.
++ *
++ * Port of Xiaomi iorap2.ko ("mi_lb_*" launch-boost module) constant
++ * suppression half, as validated on vermeer 5.15 by Sailboat Batch 50
++ * (A/B: ~-35% background I/O, cold start unchanged). Four vendor hooks,
++ * pure addition, no struct changes, no KMI impact, no user contract.
++ * The iorap2 collection/compile/preread half (Stage 2, /dev/iorap +
++ * iorapd handshake) is deliberately NOT ported.
++ *
++ * Tunables, both runtime-writable for A/B on device:
++ *   /sys/module/bg_readahead_tune/parameters/suppress   (bool, default y)
++ *   /sys/module/bg_readahead_tune/parameters/nvcsw_min  (ulong, default 99)
++ *
++ * Suppression applies only to tasks that are:
++ *   - not real-time,
++ *   - sitting in a cpuset v1 group literally named "background"
++ *     (the Android background cpuset; cpuset is mounted v1 on vermeer),
++ *   - older than nvcsw_min voluntary context switches, so young tasks
++ *     (cold-start bursts, exactly what readahead should front-load)
++ *     keep full readahead.
++ */
++#include <linux/cgroup.h>
++#include <linux/kernel.h>
++#include <linux/moduleparam.h>
++#include <linux/sched/rt.h>
++#include <trace/hooks/mm.h>
++
++static bool bg_ra_suppress = true;
++module_param_named(suppress, bg_ra_suppress, bool, 0644);
++
++static unsigned long bg_ra_nvcsw_min = 99;
++module_param_named(nvcsw_min, bg_ra_nvcsw_min, ulong, 0644);
++
++static bool bg_ra_ready;
++
++#ifdef CONFIG_CPUSETS
++static bool bg_ra_is_background(void)
++{
++	char name[sizeof("/background")];
++	struct cgroup *cgrp, *parent;
++	bool background = false;
++
++	if (rt_task(current))
++		return false;
++	rcu_read_lock();
++	cgrp = task_css(current, cpuset_cgrp_id)->cgroup;
++	parent = cgroup_parent(cgrp);
++	if (parent && kernfs_path_from_node(cgrp->kn, parent->kn,
++					    name, sizeof(name)) == sizeof(name) - 1)
++		background = !strcmp(name, "/background");
++	rcu_read_unlock();
++	return background;
++}
++#else
++static bool bg_ra_is_background(void)
++{
++	return false;
++}
++#endif
++
++static bool bg_ra_should_suppress(void)
++{
++	return bg_ra_ready && READ_ONCE(bg_ra_suppress) &&
++	       current->nvcsw > READ_ONCE(bg_ra_nvcsw_min) &&
++	       bg_ra_is_background();
++}
++
++/* android_vh_should_fault_around: skip fault-around readaround entirely. */
++static void bg_ra_fault_around(void *data, struct vm_fault *vmf,
++			       bool *should_around)
++{
++	if (*should_around && bg_ra_should_suppress())
++		*should_around = false;
++}
++
++/* android_vh_do_async_mmap_readahead: skip the async mmap readahead path. */
++static void bg_ra_async_mmap(void *data, struct vm_fault *vmf,
++			     struct page *page, bool *skip)
++{
++	if (bg_ra_should_suppress())
++		*skip = true;
++}
++
++/*
++ * android_vh_ra_tuning_max_page: halve the on-demand readahead window cap
++ * (mi_lb adjust_readahead).
++ */
++static void bg_ra_max_page(void *data, struct readahead_control *ractl,
++			   unsigned long *max_page)
++{
++	if (bg_ra_should_suppress())
++		*max_page = min_t(unsigned long, *max_page,
++				  ractl->ra->ra_pages >> 1);
++}
++
++/*
++ * android_vh_tune_mmap_readaround: shrink the mmap readaround window
++ * (mi_lb adjust_readaround): start pgoff - ra/4, size ra/2, async ra/8
++ * (kernel defaults are -ra/2, ra, ra/4).
++ */
++static void bg_ra_readaround(void *data, unsigned int ra_pages, pgoff_t pgoff,
++			     pgoff_t *start, unsigned int *size,
++			     unsigned int *async_size)
++{
++	unsigned int window;
++
++	if (!bg_ra_should_suppress())
++		return;
++	window = ra_pages >> 1;
++	*start = pgoff - min_t(pgoff_t, pgoff, window >> 1);
++	*size = window;
++	*async_size = window >> 2;
++}
++
++static int __init bg_ra_init(void)
++{
++	int ret;
++
++	ret = register_trace_android_vh_should_fault_around(bg_ra_fault_around,
++							   NULL);
++	if (ret)
++		return ret;
++	ret = register_trace_android_vh_do_async_mmap_readahead(bg_ra_async_mmap,
++							       NULL);
++	if (ret)
++		goto out_fault_around;
++	ret = register_trace_android_vh_ra_tuning_max_page(bg_ra_max_page, NULL);
++	if (ret)
++		goto out_async_mmap;
++	ret = register_trace_android_vh_tune_mmap_readaround(bg_ra_readaround,
++							     NULL);
++	if (ret)
++		goto out_max_page;
++
++	smp_store_release(&bg_ra_ready, true);
++	return 0;
++
++out_max_page:
++	unregister_trace_android_vh_ra_tuning_max_page(bg_ra_max_page, NULL);
++out_async_mmap:
++	unregister_trace_android_vh_do_async_mmap_readahead(bg_ra_async_mmap,
++							   NULL);
++out_fault_around:
++	unregister_trace_android_vh_should_fault_around(bg_ra_fault_around,
++						       NULL);
++	tracepoint_synchronize_unregister();
++	pr_err("bg_readahead_tune: hook registration failed: %d\n", ret);
++	return ret;
++}
++fs_initcall(bg_ra_init);

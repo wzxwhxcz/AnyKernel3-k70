@@ -1,0 +1,6 @@
+id=zram-multicomp
+name=ZRAM Multi-Compression Companion
+version=v1.0
+versionCode=1
+author=baiyang-k70
+description=Background zram recompression trigger: sets recomp_algorithm=zstd, marks cold pages idle, and runs type=idle recompress only while the screen is off and the CPU is idle, pinned to little cores at lowest priority. Watchdog detects a dead or stalled trigger service and logs it.

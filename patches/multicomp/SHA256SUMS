@@ -1,0 +1,3 @@
+a26c9fb5ffa26880ac6b9bf4016b52d268bc7b556ea518e650af7cd4a65953f2  0001-zram-multicomp-backport-6.6.patch
+b9a6ee8d172c28b5d09fd1170ba3a440b222269aaa1b3214d71975935dae5857  0002-lz4k-oplus-on-multicomp-5.15.patch
+8ae84842ffa2426e2a0d6e2c17e1cb9d150e2ecb3f08c6a7422e1f37f014831e  0003-recompress-waste-fix.patch
