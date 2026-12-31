@@ -1,0 +1,51 @@
+name: LKM fulltree build
+permissions:
+  contents: write
+  actions: write
+on:
+  workflow_dispatch:
+    inputs:
+      warm_cache_only:
+        description: "只预热 ccache（时间盒）"
+        required: false
+        type: boolean
+        default: false
+      stop_after_ko:
+        description: "ko 构建并上传后结束 job"
+        required: false
+        type: boolean
+        default: false
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+    with:
+      android_version: android13
+      kernel_version: "5.15"
+      sub_level: X
+      display_sub: "227"
+      os_patch_level: lts
+      ksu_variant: SukiSU-Nova
+      build_channel: "正式 (Release)"
+      ksu_commit: 1c7a221d1b6fe8bc673376c7591b9b4cacf769e9
+      version: 5.15.227-baiyang-k70
+      revision: r1
+      build_time: ""
+      use_zram: true
+      use_bbg: true
+      use_net_enhance: true
+      use_kpm: true
+      use_rekernel: false
+      use_nomount: true
+      cve_2026_43499_patch: false
+      enable_susfs: true
+      ksu_mode: "关闭"
+      supp_op: false
+      droidspaces: "678"
+      droidspaces_ntsync: true
+      artifact_upload_mode: "上传全部"
+      use_zxc: true
+      use_zstd_lz4_612: false
+      use_multicomp: true
+      use_iorap2: true
+      warm_cache_only: ${{ inputs.warm_cache_only || false }}
+      stop_after_ko: ${{ inputs.stop_after_ko || false }}
